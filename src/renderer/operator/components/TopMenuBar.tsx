@@ -35,6 +35,7 @@ interface TopMenuBarProps {
   onOpenAiAssistant?: () => void
   onOpenSecondaryBackup?: () => void
   onOpenAboutModal?: () => void
+  onMenuOpenChange?: (isOpen: boolean) => void
 }
 
 export const TopMenuBar: React.FC<TopMenuBarProps> = ({
@@ -70,10 +71,15 @@ export const TopMenuBar: React.FC<TopMenuBarProps> = ({
   onOpenSubtitles,
   onOpenAiAssistant,
   onOpenSecondaryBackup,
-  onOpenAboutModal
+  onOpenAboutModal,
+  onMenuOpenChange
 }) => {
   const [activeMenu, setActiveMenu] = useState<string | null>(null)
   const menuBarRef = useRef<HTMLDivElement | null>(null)
+
+  useEffect(() => {
+    onMenuOpenChange?.(activeMenu !== null)
+  }, [activeMenu, onMenuOpenChange])
 
   useEffect(() => {
     const handleClickOutside = (e: MouseEvent) => {

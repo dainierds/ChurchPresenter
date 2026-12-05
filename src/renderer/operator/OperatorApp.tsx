@@ -591,6 +591,7 @@ export const OperatorApp: React.FC = () => {
   const [isChecklistModalOpen, setIsChecklistModalOpen] = useState<boolean>(false)
   const [isDiagnosticsModalOpen, setIsDiagnosticsModalOpen] = useState<boolean>(false)
   const [isAboutModalOpen, setIsAboutModalOpen] = useState<boolean>(false)
+  const [isTopMenuOpen, setIsTopMenuOpen] = useState<boolean>(false)
   const [isOutputHealthModalOpen, setIsOutputHealthModalOpen] = useState<boolean>(false)
   const [isRehearsalSummaryModalOpen, setIsRehearsalSummaryModalOpen] = useState<boolean>(false)
   const [rehearsalSummary, setRehearsalSummary] = useState<RehearsalSummary | null>(null)
@@ -669,17 +670,24 @@ export const OperatorApp: React.FC = () => {
     isLibrarySyncModalOpen ||
     isLiveSubtitlesModalOpen ||
     isAiAssistantModalOpen ||
-    isSecondaryBackupModalOpen
+    isSecondaryBackupModalOpen ||
+    isAboutModalOpen ||
+    isMessageModalOpen ||
+    isStageLayoutModalOpen ||
+    isBroadcastSettingsOpen ||
+    isObsBridgeOpen
   )
 
-  // Prevent native WebContentsView (YouTube) from covering modal overlays or staying visible on other tabs
+  const isOverlayCoveringYouTube = isAnyModalOpen || isTopMenuOpen
+
+  // Prevent native WebContentsView (YouTube) from covering modal overlays, dropdown menus, or staying visible on other tabs
   useEffect(() => {
     if (activeToolbarMode === 'youtube') {
-      window.churchPresenterApi?.setYouTubeBrowserVisible?.(!isAnyModalOpen)
+      window.churchPresenterApi?.setYouTubeBrowserVisible?.(!isOverlayCoveringYouTube)
     } else {
       window.churchPresenterApi?.setYouTubeBrowserVisible?.(false)
     }
-  }, [isAnyModalOpen, activeToolbarMode])
+  }, [isOverlayCoveringYouTube, activeToolbarMode])
 
   // Bible Import Form State
   const [importFormat, setImportFormat] = useState<'zefania' | 'osis' | 'usfm' | 'json' | 'sqlite'>('json')
@@ -3365,6 +3373,7 @@ export const OperatorApp: React.FC = () => {
         onOpenAiAssistant={() => setIsAiAssistantModalOpen(true)}
         onOpenSecondaryBackup={() => setIsSecondaryBackupModalOpen(true)}
         onOpenAboutModal={() => setIsAboutModalOpen(true)}
+        onMenuOpenChange={setIsTopMenuOpen}
       />
 
       {/* 2. ProPresenter Toolbar */}
@@ -3702,7 +3711,7 @@ export const OperatorApp: React.FC = () => {
               }}
             >
               <YouTubeBrowserPanel
-                isVisible={activeToolbarMode === 'youtube' && !isAnyModalOpen}
+                isVisible={activeToolbarMode === 'youtube' && !isOverlayCoveringYouTube}
                 onAddToPlaylist={(item) => {
                   if (currentService) {
                     const updated = { ...currentService, items: [...currentService.items, item] }
