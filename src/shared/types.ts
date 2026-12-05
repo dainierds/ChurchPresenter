@@ -589,6 +589,10 @@ export interface FfmpegStatus {
   available: boolean
   path: string | null
   version: string | null
+  hasNvenc?: boolean
+  hardwareEncoders?: BroadcastHardwareEncoder[]
+  bestHardwareEncoder?: BroadcastHardwareEncoder | null
+  ffprobePath?: string | null
 }
 
 export type MediaType = 'video' | 'audio' | 'image'

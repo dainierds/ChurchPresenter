@@ -11,7 +11,14 @@ import {
   AlertTriangle,
   Video
 } from 'lucide-react'
-import { BroadcastSettings } from '../../../shared/types'
+import { BroadcastHardwareEncoder, BroadcastSettings } from '../../../shared/types'
+
+const HARDWARE_ENCODER_LABELS: Record<BroadcastHardwareEncoder, string> = {
+  nvenc: 'NVIDIA NVENC (GPU)',
+  qsv: 'Intel QuickSync QSV (GPU)',
+  amf: 'AMD AMF (GPU)',
+  mf: 'Windows Media Foundation (GPU)'
+}
 
 interface BroadcastSettingsModalProps {
   isOpen: boolean
@@ -38,10 +45,13 @@ export const BroadcastSettingsModal: React.FC<BroadcastSettingsModalProps> = ({
     recordLocal: true,
     recordingFormat: 'mp4',
     autoReconnect: true,
-    encoderPreference: 'nvenc',
+    encoderPreference: 'auto',
     audioDelayMs: 0
   })
 
+  const [hardwareEncoders, setHardwareEncoders] = useState<BroadcastHardwareEncoder[]>([])
+  const [bestHardwareEncoder, setBestHardwareEncoder] = useState<BroadcastHardwareEncoder | null>(null)
+  const [detectingEncoders, setDetectingEncoders] = useState(false)
   const [showKey, setShowKey] = useState(false)
   const [isSaving, setIsSaving] = useState(false)
   const [saveSuccess, setSaveSuccess] = useState(false)
@@ -50,7 +60,24 @@ export const BroadcastSettingsModal: React.FC<BroadcastSettingsModalProps> = ({
   useEffect(() => {
     if (!isOpen) return
     loadSettings()
+    loadAvailableEncoders()
   }, [isOpen])
+
+  const loadAvailableEncoders = async () => {
+    try {
+      setDetectingEncoders(true)
+      const status = await window.churchPresenterApi.detectFfmpeg?.()
+      if (status) {
+        const list = status.hardwareEncoders || (status.hasNvenc ? ['nvenc'] : [])
+        setHardwareEncoders(list)
+        setBestHardwareEncoder(status.bestHardwareEncoder ?? list[0] ?? null)
+      }
+    } catch {
+      // Ignore detection errors and keep CPU fallback
+    } finally {
+      setDetectingEncoders(false)
+    }
+  }
 
   const loadSettings = async () => {
     try {
@@ -297,7 +324,14 @@ export const BroadcastSettingsModal: React.FC<BroadcastSettingsModalProps> = ({
               <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
                 <span style={{ fontSize: 12, color: '#9CA3AF' }}>Motor de Codificación:</span>
                 <select
-                  value={settings.encoderPreference}
+                  value={
+                    settings.encoderPreference === 'x264'
+                      ? 'x264'
+                      : settings.encoderPreference !== 'auto' &&
+                          hardwareEncoders.includes(settings.encoderPreference as BroadcastHardwareEncoder)
+                        ? settings.encoderPreference
+                        : 'auto'
+                  }
                   onChange={(e) => setSettings({ ...settings, encoderPreference: e.target.value as any })}
                   style={{
                     backgroundColor: '#161616',
@@ -309,8 +343,22 @@ export const BroadcastSettingsModal: React.FC<BroadcastSettingsModalProps> = ({
                     outline: 'none'
                   }}
                 >
-                  <option value="nvenc">NVIDIA NVENC (GPU Hardware - Ultrarrápido)</option>
-                  <option value="x264">x264 (Software CPU Fallback)</option>
+                  <option value="auto">
+                    {detectingEncoders
+                      ? 'Automático (Detectando GPU disponible...)'
+                      : bestHardwareEncoder
+                        ? `Automático (Mejor en esta PC: ${HARDWARE_ENCODER_LABELS[bestHardwareEncoder]})`
+                        : 'Automático (Mejor en esta PC: x264 CPU)'}
+                  </option>
+                  {hardwareEncoders.map((enc) => (
+                    <option key={enc} value={enc}>
+                      {HARDWARE_ENCODER_LABELS[enc]}
+                      {bestHardwareEncoder === enc ? ' (Mejor disponible)' : ' (Disponible)'}
+                    </option>
+                  ))}
+                  <option value="x264">
+                    x264 (CPU Software{!bestHardwareEncoder && !detectingEncoders ? ' — Mejor disponible' : ' — Respaldo'})
+                  </option>
                 </select>
               </div>
             </div>
