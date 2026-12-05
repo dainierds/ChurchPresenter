@@ -3480,14 +3480,16 @@ body {
   padding: 0 6px;
   gap: 6px;
   box-sizing: border-box;
+  overflow: hidden;
 }
 
 .pro-service-selector-box {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 1;
+  flex: 1 1 0%;
   min-width: 0;
+  overflow: hidden;
 }
 
 .pro-cal-icon {
@@ -3496,7 +3498,10 @@ body {
 }
 
 .pro-service-select {
-  flex: 1;
+  flex: 1 1 0%;
+  width: 0;
+  min-width: 0;
+  max-width: 100%;
   height: 26px;
   background-color: var(--bg-input) !important;
   border: 1px solid var(--border-color) !important;
@@ -3506,6 +3511,9 @@ body {
   font-size: 11px;
   font-weight: 600;
   outline: none;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .pro-service-quick-ops {
@@ -3516,6 +3524,7 @@ body {
   border: 1px solid var(--border-color);
   border-radius: var(--radius-sm);
   padding: 1px;
+  flex-shrink: 0;
 }
 
 .pro-service-op-btn {
