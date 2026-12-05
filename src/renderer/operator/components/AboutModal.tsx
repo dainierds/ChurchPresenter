@@ -149,7 +149,7 @@ export const AboutModal: React.FC<AboutModalProps> = ({
                 padding: '2px 10px'
               }}
             >
-              Versión 1.4.4
+              Versión 1.4.6
             </span>
             <span
               style={{

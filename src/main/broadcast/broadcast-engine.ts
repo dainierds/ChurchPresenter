@@ -14,7 +14,7 @@ import { app } from 'electron'
 import { ffmpegService } from '../media/ffmpeg-service'
 import { databaseService } from '../db/database-service'
 import { safeStorageService } from '../security/safe-storage-service'
-import { BroadcastSettings, BroadcastStatus } from '../../shared/types'
+import { BroadcastEncoderUsed, BroadcastSettings, BroadcastStatus } from '../../shared/types'
 import { logger } from '../logger'
 
 export interface BroadcastFfmpegArgOptions {
@@ -26,6 +26,7 @@ export interface BroadcastFfmpegArgOptions {
   bufSize: string
   audioBitrate: string
   useNvenc: boolean
+  encoder?: BroadcastEncoderUsed
   rtmpDestination?: string
   localRecordDestination?: string
   recordingFormat?: string
@@ -34,19 +35,26 @@ export interface BroadcastFfmpegArgOptions {
 }
 
 export function buildBroadcastFfmpegArgs(options: BroadcastFfmpegArgOptions): string[] {
+  const effectiveEncoder: BroadcastEncoderUsed =
+    options.encoder && options.encoder !== 'none'
+      ? options.encoder
+      : options.useNvenc
+      ? 'nvenc'
+      : 'x264'
+
   const args: string[] = [
     '-hide_banner',
     '-loglevel',
     'info',
-    // Input 0: Raw RGBA video from stdin
+    // Input 0: Raw RGBA video from stdin paced by real wallclock time so variable capture FPS never slows down output
+    '-use_wallclock_as_timestamps',
+    '1',
     '-f',
     'rawvideo',
     '-pix_fmt',
     'rgba',
     '-s',
     options.resolution,
-    '-r',
-    String(options.fps),
     '-i',
     'pipe:0'
   ]
@@ -61,8 +69,28 @@ export function buildBroadcastFfmpegArgs(options: BroadcastFfmpegArgOptions): st
   // Stream mapping: video from input 0, audio from input 1
   args.push('-map', '0:v:0', '-map', '1:a:0')
 
+  // Enforce constant output CFR matching real wallclock time (duplicates frames on minor dips instead of buffering YouTube)
+  args.push('-vf', `fps=${options.fps},format=yuv420p`)
+
+  const commonOutputVideoFlags = [
+    '-r',
+    String(options.fps),
+    '-g',
+    String(options.fps * 2),
+    '-pix_fmt',
+    'yuv420p',
+    '-colorspace',
+    'bt709',
+    '-color_primaries',
+    'bt709',
+    '-color_trc',
+    'bt709',
+    '-color_range',
+    'tv'
+  ]
+
   // Video Codec flags
-  if (options.useNvenc) {
+  if (effectiveEncoder === 'nvenc') {
     args.push(
       '-c:v',
       'h264_nvenc',
@@ -80,12 +108,53 @@ export function buildBroadcastFfmpegArgs(options: BroadcastFfmpegArgOptions): st
       options.maxBitrate,
       '-bufsize',
       options.bufSize,
-      '-r',
-      String(options.fps),
-      '-g',
-      String(options.fps * 2),
-      '-pix_fmt',
-      'yuv420p'
+      ...commonOutputVideoFlags
+    )
+  } else if (effectiveEncoder === 'qsv') {
+    args.push(
+      '-c:v',
+      'h264_qsv',
+      '-preset',
+      'veryfast',
+      '-look_ahead',
+      '0',
+      '-b:v',
+      options.videoBitrate,
+      '-maxrate',
+      options.maxBitrate,
+      '-bufsize',
+      options.bufSize,
+      ...commonOutputVideoFlags
+    )
+  } else if (effectiveEncoder === 'amf') {
+    args.push(
+      '-c:v',
+      'h264_amf',
+      '-usage',
+      'ultralowlatency',
+      '-rc',
+      'cbr',
+      '-b:v',
+      options.videoBitrate,
+      '-maxrate',
+      options.maxBitrate,
+      '-bufsize',
+      options.bufSize,
+      ...commonOutputVideoFlags
+    )
+  } else if (effectiveEncoder === 'mf') {
+    args.push(
+      '-c:v',
+      'h264_mf',
+      '-rate_control',
+      'cbr',
+      '-b:v',
+      options.videoBitrate,
+      '-maxrate',
+      options.maxBitrate,
+      '-bufsize',
+      options.bufSize,
+      ...commonOutputVideoFlags
     )
   } else {
     args.push(
@@ -103,12 +172,7 @@ export function buildBroadcastFfmpegArgs(options: BroadcastFfmpegArgOptions): st
       options.maxBitrate,
       '-bufsize',
       options.bufSize,
-      '-r',
-      String(options.fps),
-      '-g',
-      String(options.fps * 2),
-      '-pix_fmt',
-      'yuv420p'
+      ...commonOutputVideoFlags
     )
   }
 
@@ -318,10 +382,20 @@ export class BroadcastEngine extends EventEmitter {
       this.status.recordingFilePath = localRecordDestination
     }
 
-    // Determine encoder & preset arguments
-    const useNvenc = settings.encoderPreference === 'nvenc' && Boolean(ffmpegStatus.hasNvenc)
-    this.status.encoderUsed = useNvenc ? 'nvenc' : 'x264'
+    // Determine best available encoder automatically (NVENC -> Intel QSV -> AMD AMF -> Windows MF -> CPU x264)
+    const availableHardware = ffmpegStatus.hardwareEncoders || (ffmpegStatus.hasNvenc ? ['nvenc'] : [])
+    let selectedEncoder: BroadcastEncoderUsed = 'x264'
+    if (settings.encoderPreference !== 'x264') {
+      if (settings.encoderPreference && settings.encoderPreference !== 'auto' && availableHardware.includes(settings.encoderPreference)) {
+        selectedEncoder = settings.encoderPreference
+      } else if (availableHardware.length > 0) {
+        selectedEncoder = availableHardware[0]
+      }
+    }
+    const useNvenc = selectedEncoder === 'nvenc'
+    this.status.encoderUsed = selectedEncoder
     this.status.activePreset = settings.qualityPreset
+    logger.info(`[BroadcastEngine] Selected video encoder: ${selectedEncoder} (preference: ${settings.encoderPreference}, detected GPUs: ${availableHardware.join(', ') || 'none'})`)
 
     let resolution = '1280x720'
     let fps = 30
@@ -397,6 +471,7 @@ export class BroadcastEngine extends EventEmitter {
       bufSize,
       audioBitrate,
       useNvenc,
+      encoder: selectedEncoder,
       rtmpDestination: shouldStream ? rtmpDestination : undefined,
       localRecordDestination: shouldRecord ? localRecordDestination : undefined,
       recordingFormat: settings.recordingFormat,
@@ -635,10 +710,13 @@ export class BroadcastEngine extends EventEmitter {
       } else if (
         fullStderr.includes('Unknown encoder') ||
         fullStderr.includes('nvcuda.dll') ||
-        fullStderr.includes('nvenc')
+        fullStderr.includes('nvenc') ||
+        fullStderr.includes('qsv') ||
+        fullStderr.includes('amf') ||
+        fullStderr.includes('h264_mf')
       ) {
         friendlyError =
-          'El codificador NVIDIA NVENC no está disponible o requiere actualizar controladores.'
+          'El codificador de video por hardware no está disponible o requiere actualizar controladores.'
       } else if (fullStderr.includes('Invalid data found')) {
         friendlyError =
           'Error de formato en flujo de video de entrada (AVERROR_INVALIDDATA).'

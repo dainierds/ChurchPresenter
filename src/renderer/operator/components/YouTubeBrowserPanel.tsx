@@ -43,6 +43,8 @@ export const YouTubeBrowserPanel: React.FC<YouTubeBrowserPanelProps> = ({
   const [statusToast, setStatusToast] = useState<{ message: string; type: 'info' | 'success' | 'warn' | 'error' } | null>(null)
   const [downloading, setDownloading] = useState<boolean>(false)
   const [downloadProgress, setDownloadProgress] = useState<YouTubeDownloadProgress | null>(null)
+  const [hasLoadedView, setHasLoadedView] = useState<boolean>(false)
+  const [snapshotUrl, setSnapshotUrl] = useState<string | null>(null)
 
   // Check first-time disclaimer
   useEffect(() => {
@@ -66,7 +68,14 @@ export const YouTubeBrowserPanel: React.FC<YouTubeBrowserPanelProps> = ({
     if (!isVisible) {
       isAttachedRef.current = false
       lastBoundsRef.current = null
-      window.churchPresenterApi?.setYouTubeBrowserVisible?.(false)
+      window.churchPresenterApi
+        ?.setYouTubeBrowserVisible?.(false)
+        .then((res) => {
+          if (typeof res === 'string') {
+            setSnapshotUrl(res)
+          }
+        })
+        .catch(() => {})
       return
     }
 
@@ -97,7 +106,13 @@ export const YouTubeBrowserPanel: React.FC<YouTubeBrowserPanelProps> = ({
             window.churchPresenterApi?.setYouTubeBrowserBounds?.(bounds)
           } else {
             window.churchPresenterApi?.openYouTubeBrowser(bounds)
-            window.churchPresenterApi?.setYouTubeBrowserVisible?.(true)
+            window.churchPresenterApi
+              ?.setYouTubeBrowserVisible?.(true)
+              .then(() => {
+                setHasLoadedView(true)
+                setSnapshotUrl(null)
+              })
+              .catch(() => {})
             isAttachedRef.current = true
           }
         }
@@ -576,14 +591,30 @@ export const YouTubeBrowserPanel: React.FC<YouTubeBrowserPanelProps> = ({
 
       {/* Embedded Native WebContentsView Container */}
       <div className="pro-yt-view-container" ref={containerRef}>
-        {/* Placeholder text visible only when WebContentsView is loading or inactive */}
-        <div className="pro-yt-placeholder">
-          <div className="pro-yt-loading-spinner" />
-          <p>Cargando navegador seguro de YouTube...</p>
-          <span style={{ fontSize: 12, color: '#64748b' }}>
-            Sesión persistente aislada ({currentUrl})
-          </span>
-        </div>
+        {snapshotUrl ? (
+          <img
+            src={snapshotUrl}
+            alt="YouTube"
+            style={{
+              width: '100%',
+              height: '100%',
+              objectFit: 'cover',
+              objectPosition: 'top left',
+              display: 'block',
+              userSelect: 'none',
+              pointerEvents: 'none'
+            }}
+          />
+        ) : !hasLoadedView ? (
+          /* Placeholder text visible only on initial load before WebContentsView attaches */
+          <div className="pro-yt-placeholder">
+            <div className="pro-yt-loading-spinner" />
+            <p>Cargando navegador seguro de YouTube...</p>
+            <span style={{ fontSize: 12, color: '#64748b' }}>
+              Sesión persistente aislada ({currentUrl})
+            </span>
+          </div>
+        ) : null}
       </div>
 
       {/* Floating Status Toast */}

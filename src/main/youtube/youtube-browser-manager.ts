@@ -13,6 +13,7 @@ export class YouTubeBrowserManager {
   private syncCallback: ((tick: YouTubeSyncTick) => void) | null = null
   private currentBounds = { x: 0, y: 0, width: 0, height: 0 }
   private isVisible = true
+  private lastSnapshot: string | null = null
 
   public setSyncCallback(cb: (tick: YouTubeSyncTick) => void): void {
     this.syncCallback = cb
@@ -108,11 +109,33 @@ export class YouTubeBrowserManager {
     }
   }
 
+  public async captureSnapshot(): Promise<string | null> {
+    if (!this.view || this.view.webContents.isDestroyed()) {
+      return null
+    }
+    if (!this.isVisible) {
+      return this.lastSnapshot
+    }
+    if (this.currentBounds.width <= 0 || this.currentBounds.height <= 0) {
+      return this.lastSnapshot
+    }
+    try {
+      const image = await this.view.webContents.capturePage()
+      if (image.isEmpty()) return this.lastSnapshot
+      const dataUrl = `data:image/jpeg;base64,${image.toJPEG(85).toString('base64')}`
+      this.lastSnapshot = dataUrl
+      return dataUrl
+    } catch {
+      return this.lastSnapshot
+    }
+  }
+
   public setVisible(visible: boolean): void {
     this.isVisible = visible
     if (!this.view) return
     this.view.setVisible(visible)
     if (visible) {
+      this.lastSnapshot = null
       if (this.currentBounds.width > 0 && this.currentBounds.height > 0) {
         this.view.setBounds(this.currentBounds)
       }

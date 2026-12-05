@@ -223,5 +223,32 @@ describe('Phase 9: Broadcast Engine, Scenes & Audio Mixer (Stages B, C, D)', () 
       expect(args).toContain('-c:a')
       expect(args).toContain('aac')
     })
+
+    it('paces rawvideo input via wallclock timestamps, enforces constant CFR, and supports multi-GPU encoders', () => {
+      const baseOpts = {
+        resolution: '1280x720',
+        fps: 30,
+        videoBitrate: '3000k',
+        maxBitrate: '4000k',
+        bufSize: '8000k',
+        audioBitrate: '128k',
+        useNvenc: false
+      }
+
+      const qsvArgs = buildBroadcastFfmpegArgs({ ...baseOpts, encoder: 'qsv' })
+      expect(qsvArgs).toContain('-use_wallclock_as_timestamps')
+      expect(qsvArgs).toContain('fps=30,format=yuv420p')
+      expect(qsvArgs).toContain('h264_qsv')
+      expect(qsvArgs).toContain('bt709')
+
+      const amfArgs = buildBroadcastFfmpegArgs({ ...baseOpts, encoder: 'amf' })
+      expect(amfArgs).toContain('h264_amf')
+
+      const mfArgs = buildBroadcastFfmpegArgs({ ...baseOpts, encoder: 'mf' })
+      expect(mfArgs).toContain('h264_mf')
+
+      const nvencArgs = buildBroadcastFfmpegArgs({ ...baseOpts, encoder: 'nvenc' })
+      expect(nvencArgs).toContain('h264_nvenc')
+    })
   })
 })

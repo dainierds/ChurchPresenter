@@ -641,7 +641,7 @@ const api: ChurchPresenterApi = {
     return ipcRenderer.invoke(IPC_CHANNELS.YOUTUBE_SET_BROWSER_BOUNDS, bounds)
   },
 
-  setYouTubeBrowserVisible: (visible: boolean): Promise<boolean> => {
+  setYouTubeBrowserVisible: (visible: boolean): Promise<boolean | string> => {
     return ipcRenderer.invoke(IPC_CHANNELS.YOUTUBE_SET_BROWSER_VISIBLE, visible)
   },
 

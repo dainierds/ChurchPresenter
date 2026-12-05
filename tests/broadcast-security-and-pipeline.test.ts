@@ -121,12 +121,15 @@ describe('Broadcast Engine, Security & YouTube Pipeline Verification', () => {
     })
   })
 
-  describe('3. NVENC Hardware Encoder Detection', () => {
-    it('detects NVIDIA NVENC support via ffmpegService', async () => {
+  describe('3. Hardware GPU Encoder Detection', () => {
+    it('detects available hardware GPU encoders (NVENC/QSV/AMF/MF) via ffmpegService', async () => {
       const res = await ffmpegService.detectFfmpeg()
       expect(res.available).toBe(true)
       expect(res.path).toBeDefined()
-      expect(res.hasNvenc).toBe(true)
+      expect(typeof res.hasNvenc).toBe('boolean')
+      expect(Array.isArray(res.hardwareEncoders)).toBe(true)
+      expect(res.hardwareEncoders!.length).toBeGreaterThan(0)
+      expect(res.bestHardwareEncoder).toBeTruthy()
     })
   })
 })

@@ -10,6 +10,7 @@ import { spawn, ChildProcess } from 'child_process'
 import fs from 'fs'
 import path from 'path'
 import { databaseService } from '../db/database-service'
+import { BroadcastHardwareEncoder } from '../../shared/types'
 import { logger } from '../logger'
 
 export interface FfmpegStatus {
@@ -17,6 +18,8 @@ export interface FfmpegStatus {
   path: string | null
   version: string | null
   hasNvenc?: boolean
+  hardwareEncoders?: BroadcastHardwareEncoder[]
+  bestHardwareEncoder?: BroadcastHardwareEncoder | null
   ffprobePath?: string | null
 }
 
@@ -31,6 +34,7 @@ export interface ConversionProgress {
 
 export class FfmpegService {
   private activeProcesses: Map<string, ChildProcess> = new Map()
+  private hardwareEncoderCache: Map<string, BroadcastHardwareEncoder[]> = new Map()
 
   /**
    * Discovers FFmpeg in system PATH, standard Windows folders, or user-configured path.
@@ -41,7 +45,18 @@ export class FfmpegService {
     if (configuredPath && fs.existsSync(configuredPath)) {
       const ver = await this.queryFfmpegVersion(configuredPath)
       if (ver) {
-        return { available: true, path: configuredPath, version: ver }
+        const hardwareEncoders = await this.detectHardwareEncoders(configuredPath)
+        const ffprobeCandidate = path.join(path.dirname(configuredPath), 'ffprobe.exe')
+        const ffprobePath = fs.existsSync(ffprobeCandidate) ? ffprobeCandidate : null
+        return {
+          available: true,
+          path: configuredPath,
+          version: ver,
+          hasNvenc: hardwareEncoders.includes('nvenc'),
+          hardwareEncoders,
+          bestHardwareEncoder: hardwareEncoders[0] || null,
+          ffprobePath
+        }
       }
     }
 
@@ -79,10 +94,18 @@ export class FfmpegService {
       if (fs.existsSync(p)) {
         const ver = await this.queryFfmpegVersion(p)
         if (ver) {
-          const hasNvenc = await this.queryNvencSupport(p)
+          const hardwareEncoders = await this.detectHardwareEncoders(p)
           const ffprobeCandidate = path.join(path.dirname(p), 'ffprobe.exe')
           const ffprobePath = fs.existsSync(ffprobeCandidate) ? ffprobeCandidate : null
-          return { available: true, path: p, version: ver, hasNvenc, ffprobePath }
+          return {
+            available: true,
+            path: p,
+            version: ver,
+            hasNvenc: hardwareEncoders.includes('nvenc'),
+            hardwareEncoders,
+            bestHardwareEncoder: hardwareEncoders[0] || null,
+            ffprobePath
+          }
         }
       }
     }
@@ -90,32 +113,121 @@ export class FfmpegService {
     // 3. Check system PATH
     const pathVer = await this.queryFfmpegVersion('ffmpeg')
     if (pathVer) {
-      const hasNvenc = await this.queryNvencSupport('ffmpeg')
+      const hardwareEncoders = await this.detectHardwareEncoders('ffmpeg')
       const ffprobeVer = await this.queryFfmpegVersion('ffprobe')
-      return { available: true, path: 'ffmpeg', version: pathVer, hasNvenc, ffprobePath: ffprobeVer ? 'ffprobe' : null }
+      return {
+        available: true,
+        path: 'ffmpeg',
+        version: pathVer,
+        hasNvenc: hardwareEncoders.includes('nvenc'),
+        hardwareEncoders,
+        bestHardwareEncoder: hardwareEncoders[0] || null,
+        ffprobePath: ffprobeVer ? 'ffprobe' : null
+      }
     }
 
-    return { available: false, path: null, version: null, hasNvenc: false, ffprobePath: null }
+    return {
+      available: false,
+      path: null,
+      version: null,
+      hasNvenc: false,
+      hardwareEncoders: [],
+      bestHardwareEncoder: null,
+      ffprobePath: null
+    }
   }
 
-  public queryNvencSupport(ffmpegBin: string): Promise<boolean> {
+  public async detectHardwareEncoders(ffmpegBin: string): Promise<BroadcastHardwareEncoder[]> {
+    const cached = this.hardwareEncoderCache.get(ffmpegBin)
+    if (cached) return cached
+
+    const compiledList = await this.queryCompiledEncoders(ffmpegBin)
+    const candidates: Array<{ id: BroadcastHardwareEncoder; codec: string }> = [
+      { id: 'nvenc', codec: 'h264_nvenc' },
+      { id: 'qsv', codec: 'h264_qsv' },
+      { id: 'amf', codec: 'h264_amf' },
+      { id: 'mf', codec: 'h264_mf' }
+    ]
+
+    const working: BroadcastHardwareEncoder[] = []
+    for (const candidate of candidates) {
+      if (!compiledList.includes(candidate.codec)) continue
+      const ok = await this.probeHardwareEncoder(ffmpegBin, candidate.codec)
+      if (ok) {
+        working.push(candidate.id)
+      }
+    }
+
+    this.hardwareEncoderCache.set(ffmpegBin, working)
+    logger.info(`[FfmpegService] Hardware H.264 encoders detected on this machine: ${working.join(', ') || 'none (CPU x264)'}`)
+    return working
+  }
+
+  private queryCompiledEncoders(ffmpegBin: string): Promise<string> {
     return new Promise((resolve) => {
       try {
         const proc = spawn(ffmpegBin, ['-encoders'])
         let stdout = ''
         proc.stdout?.on('data', (d) => (stdout += d.toString()))
-        proc.on('error', () => resolve(false))
-        proc.on('close', (code) => {
-          if (code === 0 && stdout.includes('h264_nvenc')) {
-            resolve(true)
-          } else {
-            resolve(false)
-          }
-        })
+        proc.on('error', () => resolve(''))
+        proc.on('close', (code) => resolve(code === 0 ? stdout : ''))
       } catch {
-        resolve(false)
+        resolve('')
       }
     })
+  }
+
+  private probeHardwareEncoder(ffmpegBin: string, codec: string): Promise<boolean> {
+    return new Promise((resolve) => {
+      let settled = false
+      const finish = (val: boolean) => {
+        if (!settled) {
+          settled = true
+          resolve(val)
+        }
+      }
+      try {
+        const proc = spawn(ffmpegBin, [
+          '-hide_banner',
+          '-loglevel',
+          'error',
+          '-f',
+          'lavfi',
+          '-i',
+          'color=c=black:s=256x256:r=30:d=0.1',
+          '-pix_fmt',
+          'yuv420p',
+          '-c:v',
+          codec,
+          '-f',
+          'null',
+          '-'
+        ])
+        const timer = setTimeout(() => {
+          try {
+            proc.kill('SIGKILL')
+          } catch {
+            // ignore
+          }
+          finish(false)
+        }, 2500)
+        proc.on('error', () => {
+          clearTimeout(timer)
+          finish(false)
+        })
+        proc.on('close', (code) => {
+          clearTimeout(timer)
+          finish(code === 0)
+        })
+      } catch {
+        finish(false)
+      }
+    })
+  }
+
+  public async queryNvencSupport(ffmpegBin: string): Promise<boolean> {
+    const encoders = await this.detectHardwareEncoders(ffmpegBin)
+    return encoders.includes('nvenc')
   }
 
   private queryFfmpegVersion(ffmpegBin: string): Promise<string | null> {

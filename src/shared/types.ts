@@ -1183,7 +1183,7 @@ export interface ChurchPresenterApi {
   navigateYouTubeBrowser: (action: 'back' | 'forward' | 'home' | 'reload' | 'go', url?: string) => Promise<boolean>
   getYouTubeBrowserUrl: () => Promise<string>
   setYouTubeBrowserBounds: (bounds: { x: number; y: number; width: number; height: number }) => Promise<boolean>
-  setYouTubeBrowserVisible: (visible: boolean) => Promise<boolean>
+  setYouTubeBrowserVisible: (visible: boolean) => Promise<boolean | string>
   clearYouTubeSession: () => Promise<boolean>
   controlYouTube: (
     action: 'prepare' | 'go-live' | 'play' | 'pause' | 'stop' | 'seek' | 'volume' | 'mute' | 'status',
@@ -1776,6 +1776,9 @@ export interface BroadcastAudioMixerState {
   limiterEnabled: boolean
 }
 
+export type BroadcastHardwareEncoder = 'nvenc' | 'qsv' | 'amf' | 'mf'
+export type BroadcastEncoderUsed = BroadcastHardwareEncoder | 'x264' | 'none'
+
 export interface BroadcastSettings {
   rtmpUrl: string
   rtmpKeyEncrypted?: string
@@ -1785,7 +1788,7 @@ export interface BroadcastSettings {
   recordingFormat: 'mp4' | 'mkv'
   recordingPath?: string
   autoReconnect: boolean
-  encoderPreference: 'nvenc' | 'x264'
+  encoderPreference: 'auto' | BroadcastHardwareEncoder | 'x264'
   audioDelayMs: number
 }
 
@@ -1802,7 +1805,7 @@ export interface BroadcastStatus {
   errorMessage?: string
   currentSceneId?: string
   activePreset: string
-  encoderUsed: 'nvenc' | 'x264' | 'none'
+  encoderUsed: BroadcastEncoderUsed
   recordingFilePath?: string
   qualityWarning?: string
   diskFreeFormatted?: string

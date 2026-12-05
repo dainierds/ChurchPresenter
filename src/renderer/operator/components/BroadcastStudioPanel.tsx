@@ -50,6 +50,122 @@ import { cameraReceiverService } from '../services/camera-receiver-service'
 import { EpsBannerImporter } from '../services/eps-banner-importer'
 import { VIDEO_COLOR_PRESETS, getColorCorrectionFilter } from '../utils/videoColorPresets'
 
+interface ConsistentCameraCanvasProps {
+  stream: MediaStream
+  transformStyle: string
+  filterStyle: string
+}
+
+/**
+ * Renders a MediaStream onto a 2D canvas backed by a tiny off-overlay <video>.
+ * Prevents Chromium/Windows from promoting one monitor's <video> to a GPU Hardware
+ * Video Overlay (with driver color processing) while leaving the other on Skia RGB,
+ * ensuring Preview, Program, and the RTMP broadcast canvas display identical colors.
+ */
+const ConsistentCameraCanvas: React.FC<ConsistentCameraCanvasProps> = ({
+  stream,
+  transformStyle,
+  filterStyle
+}) => {
+  const videoRef = useRef<HTMLVideoElement | null>(null)
+  const canvasRef = useRef<HTMLCanvasElement | null>(null)
+
+  useEffect(() => {
+    const video = videoRef.current
+    const canvas = canvasRef.current
+    if (!video || !canvas) return
+
+    if (video.srcObject !== stream) {
+      video.srcObject = stream
+    }
+
+    let cancelled = false
+    let rafId: number | null = null
+    let vfcId: number | null = null
+    const ctx = canvas.getContext('2d', { alpha: false })
+
+    const drawFrame = () => {
+      if (cancelled || !ctx || video.readyState < 2 || video.videoWidth === 0 || video.videoHeight === 0) {
+        return
+      }
+      if (canvas.width !== video.videoWidth || canvas.height !== video.videoHeight) {
+        canvas.width = video.videoWidth
+        canvas.height = video.videoHeight
+      }
+      ctx.drawImage(video, 0, 0, canvas.width, canvas.height)
+    }
+
+    const v = video as HTMLVideoElement & {
+      requestVideoFrameCallback?: (cb: () => void) => number
+      cancelVideoFrameCallback?: (id: number) => void
+    }
+
+    if (typeof v.requestVideoFrameCallback === 'function') {
+      const onFrame = () => {
+        if (cancelled) return
+        drawFrame()
+        vfcId = v.requestVideoFrameCallback!(onFrame)
+      }
+      vfcId = v.requestVideoFrameCallback(onFrame)
+    } else {
+      const loop = () => {
+        if (cancelled) return
+        drawFrame()
+        rafId = requestAnimationFrame(loop)
+      }
+      rafId = requestAnimationFrame(loop)
+    }
+
+    const handleLoadedData = () => drawFrame()
+    video.addEventListener('loadeddata', handleLoadedData)
+    video.play().catch(() => {})
+
+    return () => {
+      cancelled = true
+      video.removeEventListener('loadeddata', handleLoadedData)
+      if (vfcId !== null && typeof v.cancelVideoFrameCallback === 'function') {
+        v.cancelVideoFrameCallback(vfcId)
+      }
+      if (rafId !== null) {
+        cancelAnimationFrame(rafId)
+      }
+    }
+  }, [stream])
+
+  return (
+    <div style={{ position: 'relative', width: '100%', height: '100%', overflow: 'hidden' }}>
+      <video
+        ref={videoRef}
+        autoPlay
+        playsInline
+        muted
+        style={{
+          position: 'absolute',
+          width: 2,
+          height: 2,
+          opacity: 0.001,
+          pointerEvents: 'none',
+          top: 0,
+          left: 0
+        }}
+      />
+      <canvas
+        ref={canvasRef}
+        style={{
+          width: '100%',
+          height: '100%',
+          objectFit: 'cover',
+          display: 'block',
+          transform: transformStyle,
+          transformOrigin: 'center center',
+          transition: 'transform 0.08s ease-out',
+          filter: filterStyle
+        }}
+      />
+    </div>
+  )
+}
+
 interface BroadcastStudioPanelProps {
   onOpenSettings: () => void
   onOpenObsBridge?: () => void
@@ -1625,22 +1741,10 @@ export const BroadcastStudioPanel: React.FC<BroadcastStudioPanelProps> = ({
 
     if (layer.type === 'phone_camera' && stream) {
       return (
-        <video
-          ref={(el) => {
-            if (el && el.srcObject !== stream) el.srcObject = stream
-          }}
-          autoPlay
-          playsInline
-          muted
-          style={{
-            width: '100%',
-            height: '100%',
-            objectFit: 'cover',
-            transform: transformStyle,
-            transformOrigin: 'center center',
-            transition: 'transform 0.08s ease-out',
-            filter: filterStyle
-          }}
+        <ConsistentCameraCanvas
+          stream={stream}
+          transformStyle={transformStyle}
+          filterStyle={filterStyle}
         />
       )
     } else if (layer.type === 'phone_camera') {
@@ -2875,20 +2979,32 @@ export const BroadcastStudioPanel: React.FC<BroadcastStudioPanelProps> = ({
             <span style={{ color: '#334155' }}>|</span>
             <span
               style={{
-                backgroundColor: status.encoderUsed === 'nvenc' ? '#14532d' : '#1C1C1C',
-                border: status.encoderUsed === 'nvenc' ? '1px solid #22c55e' : '1px solid #3F3F46',
+                backgroundColor:
+                  status.encoderUsed !== 'x264' && status.encoderUsed !== 'none' ? '#14532d' : '#1C1C1C',
+                border:
+                  status.encoderUsed !== 'x264' && status.encoderUsed !== 'none'
+                    ? '1px solid #22c55e'
+                    : '1px solid #3F3F46',
                 padding: '1px 5px',
                 borderRadius: 3,
                 fontSize: 9,
-                color: status.encoderUsed === 'nvenc' ? '#86efac' : '#D1D5DB',
+                color:
+                  status.encoderUsed !== 'x264' && status.encoderUsed !== 'none' ? '#86efac' : '#D1D5DB',
                 fontWeight: 700
               }}
+              title="Codificador de video activo (GPU automática o CPU x264)"
             >
               {status.encoderUsed === 'nvenc'
                 ? 'NVENC'
-                : status.encoderUsed === 'x264'
-                  ? 'x264'
-                  : 'Listo'}
+                : status.encoderUsed === 'qsv'
+                  ? 'Intel QSV'
+                  : status.encoderUsed === 'amf'
+                    ? 'AMD AMF'
+                    : status.encoderUsed === 'mf'
+                      ? 'Win GPU'
+                      : status.encoderUsed === 'x264'
+                        ? 'x264'
+                        : 'Listo'}
             </span>
             {status.diskFreeFormatted && (
               <>

@@ -944,8 +944,13 @@ export function registerIpcHandlers(): void {
 
   ipcMain.handle(
     IPC_CHANNELS.YOUTUBE_SET_BROWSER_VISIBLE,
-    (_event, visible: boolean) => {
-      youTubeBrowserManager.setVisible(visible)
+    async (_event, visible: boolean) => {
+      if (!visible) {
+        const snapshot = await youTubeBrowserManager.captureSnapshot()
+        youTubeBrowserManager.setVisible(false)
+        return snapshot || true
+      }
+      youTubeBrowserManager.setVisible(true)
       return true
     }
   )
